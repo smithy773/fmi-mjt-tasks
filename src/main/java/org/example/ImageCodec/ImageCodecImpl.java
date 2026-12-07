@@ -16,8 +16,11 @@ public class ImageCodecImpl implements ImageCodec{
     public void embedPNGImages(String coverSourceDirectory, String secretSourceDirectory, String outputDirectory) {
 /*
 * Suzdavat se 5 Producer-a i 5 Consumer-a za nachalo. Moje da se vidi kolko available threads ima, i pri nalichie na nad 5 img file-a da se suzdadat po oshte edin pair Producer - Consumer za vseki img nad 5. Tuk zapazvam vseki file ot secretSourceDir i coverSourceDir, koito e s extension .png v suotvetstvashtite secretImageList i coverImageList. Trqbva listovete da sa statichni i promenlivi. Sortiram gi leksikografski.
-*
-* Opisanieto dolu e kakvo trqbva vseki Producer thread da pravi:
+*/
+
+
+
+/* Opisanieto dolu e kakvo trqbva vseki Producer thread da pravi:
 *   Za vseki secretImg tursi podobavasht (spored iziskvaniqta za razmer) coverImg ot coverSourceDir. Kogato nameri, pravi ImagePair za 2te i vika Factory.queue.put(imagePair), sled koeto trie. Tova pulni BlockingQueue-to. Tova vsichkoto trqbva da se sluchi v syncronized method vuv Factory, primerno Factory.read(). Ideqta e da moje samo po edin thread da vzima secretImg, da go slaga sus suotvetstvasht coverImg v imagePair i da trie 2te snimki ot coverImagesList i secretImagesList. Sled tva pulni queueto.
 *
 * Opisanieto dolu e kakvo trqbva vseki Consumer thread da pravi:
