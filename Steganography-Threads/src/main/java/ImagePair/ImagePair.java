@@ -1,6 +1,6 @@
 package ImagePair;
 
-import java.io.File;
+import java.awt.image.BufferedImage;
 
 /**
  * Record containing the pair of a cover image and the secret image that will be embedded into it. ImagePairs are created only if the corresponding cover-secret images are compatible.
@@ -8,4 +8,4 @@ import java.io.File;
  * @param coverImg the cover image
  * @param secretImg the secret image that will be embedded into the cover one
  */
-public record ImagePair(File coverImg, File secretImg) {}
+public record ImagePair(BufferedImage coverImg, BufferedImage secretImg, String imgName) {}

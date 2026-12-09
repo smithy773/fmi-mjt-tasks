@@ -1,6 +1,21 @@
 package ImageCodec;
 
+import ImageHandler.ImageHandler;
+import ImagePair.ImagePair;
+import Runnables.Consumer;
+import Runnables.Producer;
+
+import java.awt.image.BufferedImage;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+
 public class ImageCodecImpl implements ImageCodec{
+    public static BlockingQueue<Optional<ImagePair>> queue = new LinkedBlockingQueue<>();
+
     /**
      * Iterates over all files from @coverSourceDirectory and @secretSourceDirectory in a lexicographic order and
      * picks up image ones - those with extensions png. Embeds all the images from @secretSourceDirectory into the
@@ -14,18 +29,65 @@ public class ImageCodecImpl implements ImageCodec{
      */
     @Override
     public void embedPNGImages(String coverSourceDirectory, String secretSourceDirectory, String outputDirectory) {
-        /*
-         * Suzdavat se 5 Producer-a i 5 Consumer-a za nachalo. Moje da se vidi kolko available threads ima, i pri nalichie na nad 5 img file-a da se suzdadat po oshte edin pair Producer - Consumer za vseki img nad 5. Tuk zapazvam vseki file ot secretSourceDir i coverSourceDir, koito e s extension .png v suotvetstvashtite secretImageList i coverImageList. Trqbva listovete da sa statichni i promenlivi. Sortiram gi leksikografski.
-         */
+        HashMap<String, BufferedImage> coverImgMap = ImageHandler.getAllPNG(coverSourceDirectory);
+        List<String> sortedCoverImgNames = coverImgMap.keySet().stream()
+                .sorted(String::compareToIgnoreCase)
+                .toList();
 
+        System.out.println(sortedCoverImgNames);
 
+        HashMap<String, BufferedImage> secretImgMap = ImageHandler.getAllPNG(secretSourceDirectory);
+        List<String> sortedSecretImgNames = secretImgMap.keySet().stream()
+                .sorted(String::compareToIgnoreCase)
+                .toList();
 
-        /* Opisanieto dolu e kakvo trqbva vseki Producer thread da pravi:
-         *   Za vseki secretImg tursi podobavasht (spored iziskvaniqta za razmer) coverImg ot coverSourceDir. Kogato nameri, pravi ImagePair za 2te i vika Factory.queue.put(imagePair), sled koeto trie. Tova pulni BlockingQueue-to. Tova vsichkoto trqbva da se sluchi v syncronized method vuv Factory, primerno Factory.read(). Ideqta e da moje samo po edin thread da vzima secretImg, da go slaga sus suotvetstvasht coverImg v imagePair i da trie 2te snimki ot coverImagesList i secretImagesList. Sled tva pulni queueto.
-         *
-         * Opisanieto dolu e kakvo trqbva vseki Consumer thread da pravi:
-         *   Suzdadenite Consumer threads spinkat dokato chakat BlockingQueue da se napulni. Shtom tova stane, te udrqt edno Factory.queue.take(); i vzimat edin imagePair. Shtom go vzemat, izpolzvat steganografskata logika za kriene na secretImg v coverImg i zapazvat rezultata v outputDirectory.
-         * */
+        System.out.println(sortedSecretImgNames);
+
+        List<Thread> consumers = new ArrayList<>();
+        List<Thread> producers = new ArrayList<>();
+
+        for (int i = 0; i < 4; i++) {
+            /*
+    1. Checks if there is an image in the queue
+    2. Takes an ImagePair from Factory.queue
+    3. Embeds the secretImg in the coverImg
+    4. Saves the image to "outputDir"
+    5. Goes to step 1
+*/
+            Thread consumer = new Thread(new Consumer(queue, outputDirectory));
+
+            consumers.add(consumer);
+            consumer.start();
+        }
+
+        sortedCoverImgNames.forEach((imgName) -> {
+            Thread producer = new Thread(new Producer(queue, coverImgMap.get(imgName), secretImgMap.get(imgName), imgName));
+
+            producers.add(producer);
+            producer.start();
+        });
+
+        try {
+            // 1. Wait for every producer to finish.
+            for (Thread producer : producers) {
+                producer.join();
+            }
+
+            // 2. Send one poison pill per consumer.
+            for (int i = 0; i < consumers.size(); i++) {
+                queue.put(Optional.empty());
+            }
+
+            // 3. Wait for every consumer to finish.
+            for (Thread consumer : consumers) {
+                consumer.join();
+            }
+
+            System.out.println("All processing completed!");
+
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /***
