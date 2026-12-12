@@ -10,8 +10,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.*;
 
 public class ImageCodecImpl implements ImageCodec{
     public static BlockingQueue<Optional<ImagePair>> queue = new LinkedBlockingQueue<>();
@@ -42,52 +41,158 @@ public class ImageCodecImpl implements ImageCodec{
                 .toList();
 
         System.out.println(sortedSecretImgNames);
+//        Implementation with ExecutorService
 
-        List<Thread> consumers = new ArrayList<>();
-        List<Thread> producers = new ArrayList<>();
+        int producerCount = 2;
+        int consumerCount = 4;
 
-        for (int i = 0; i < 4; i++) {
-            /*
-    1. Checks if there is an image in the queue
-    2. Takes an ImagePair from Factory.queue
-    3. Embeds the secretImg in the coverImg
-    4. Saves the image to "outputDir"
-    5. Goes to step 1
-*/
-            Thread consumer = new Thread(new Consumer(queue, outputDirectory));
+        ExecutorService producerExecutor = Executors.newFixedThreadPool(producerCount);
+        ExecutorService consumerExecutor = Executors.newFixedThreadPool(consumerCount);
 
-            consumers.add(consumer);
-            consumer.start();
+        List<Future<?>> producerFutures = new ArrayList<>();
+        List<Future<?>> consumerFutures = new ArrayList<>();
+
+//      Consumer logic
+        for (int i = 0; i < consumerCount; i++) {
+            Future<?> future = consumerExecutor.submit(() -> {
+                try {
+                    while (true) {
+                        Optional<ImagePair> item = queue.take();
+
+                        if (item.isEmpty()) {
+                            System.out.println("Terminating consumer.");
+                            break;
+                        }
+
+                        ImagePair imgPair = item.get();
+
+                        System.out.println("Consumer working...");
+                        Thread.sleep(5000);
+
+                        ImageHandler.saveImage(imgPair.coverImg(), outputDirectory, imgPair.imgName());
+
+                        System.out.println("Consumer saved an image - " + imgPair.imgName());
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    consumerExecutor.shutdown();
+                    producerExecutor.shutdown();
+                }
+            });
+
+            consumerFutures.add(future);
         }
 
-        sortedCoverImgNames.forEach((imgName) -> {
-            Thread producer = new Thread(new Producer(queue, coverImgMap.get(imgName), secretImgMap.get(imgName), imgName));
+        //      Shut down consumer executor
+        consumerExecutor.shutdown();
 
-            producers.add(producer);
-            producer.start();
+//      Producer logic
+        sortedCoverImgNames.forEach((imgName) -> {
+            Future<?> future = producerExecutor.submit(() -> {
+                try {
+                    System.out.println("Adding new image pair - " + imgName);
+                    queue.put(Optional.of(
+                            new ImagePair(coverImgMap.get(imgName), secretImgMap.get(imgName), imgName)
+                    ));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+               } finally {
+                    consumerExecutor.shutdown();
+                    producerExecutor.shutdown();
+                }
+            });
+
+
+            producerFutures.add(future);
         });
 
+        //      Shut down producer executor
+        producerExecutor.shutdown();
+
         try {
-            // 1. Wait for every producer to finish.
-            for (Thread producer : producers) {
-                producer.join();
+            //      Wait for producer completion
+            for (Future<?> future : producerFutures) {
+                future.get();
             }
 
-            // 2. Send one poison pill per consumer.
-            for (int i = 0; i < consumers.size(); i++) {
+            //      Add poison pills for consumers
+            for (int i = 0; i < consumerCount; i++) {
                 queue.put(Optional.empty());
             }
 
-            // 3. Wait for every consumer to finish.
-            for (Thread consumer : consumers) {
-                consumer.join();
+            //      Wait for consumer completion
+            for (Future<?> future : consumerFutures) {
+                future.get();
             }
 
             System.out.println("All processing completed!");
-
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+        } catch (ExecutionException e) {
+            throw new RuntimeException("A worker task failed", e.getCause());
         }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+//        Implementation with manual Thread creation
+//
+//        List<Thread> consumers = new ArrayList<>();
+//        List<Thread> producers = new ArrayList<>();
+//
+//        for (int i = 0; i < 4; i++) {
+//            /*
+//    1. Checks if there is an image in the queue
+//    2. Takes an ImagePair from Factory.queue
+//    3. Embeds the secretImg in the coverImg
+//    4. Saves the image to "outputDir"
+//    5. Goes to step 1
+//*/
+//            Thread consumer = new Thread(new Consumer(queue, outputDirectory));
+//
+//            consumers.add(consumer);
+//            consumer.start();
+//        }
+//
+//        sortedCoverImgNames.forEach((imgName) -> {
+//            Thread producer = new Thread(new Producer(queue, coverImgMap.get(imgName), secretImgMap.get(imgName), imgName));
+//
+//            producers.add(producer);
+//            producer.start();
+//        });
+//
+//        try {
+//            // 1. Wait for every producer to finish.
+//            for (Thread producer : producers) {
+//                producer.join();
+//            }
+//
+//            // 2. Send one poison pill per consumer.
+//            for (int i = 0; i < consumers.size(); i++) {
+//                queue.put(Optional.empty());
+//            }
+//
+//            // 3. Wait for every consumer to finish.
+//            for (Thread consumer : consumers) {
+//                consumer.join();
+//            }
+//
+//            System.out.println("All processing completed!");
+//
+//        } catch (InterruptedException e) {
+//            Thread.currentThread().interrupt();
+//        }
     }
 
     /***
