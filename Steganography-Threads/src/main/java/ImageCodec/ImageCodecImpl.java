@@ -2,8 +2,8 @@ package ImageCodec;
 
 import ImageHandler.ImageHandler;
 import ImagePair.ImagePair;
-import Runnables.Consumer;
-import Runnables.Producer;
+//import Runnables.Consumer;
+//import Runnables.Producer;
 
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
@@ -46,104 +46,83 @@ public class ImageCodecImpl implements ImageCodec{
         int producerCount = 2;
         int consumerCount = 4;
 
-        ExecutorService producerExecutor = Executors.newFixedThreadPool(producerCount);
-        ExecutorService consumerExecutor = Executors.newFixedThreadPool(consumerCount);
-
         List<Future<?>> producerFutures = new ArrayList<>();
         List<Future<?>> consumerFutures = new ArrayList<>();
 
+        try (ExecutorService consumerExecutor = Executors.newFixedThreadPool(consumerCount)) {
+
 //      Consumer logic
-        for (int i = 0; i < consumerCount; i++) {
-            Future<?> future = consumerExecutor.submit(() -> {
-                try {
-                    while (true) {
-                        Optional<ImagePair> item = queue.take();
+            for (int i = 0; i < consumerCount; i++) {
+                Future<?> future = consumerExecutor.submit(() -> {
+                    try {
+                        while (true) {
+                            Optional<ImagePair> item = queue.take();
 
-                        if (item.isEmpty()) {
-                            System.out.println("Terminating consumer.");
-                            break;
+                            if (item.isEmpty()) {
+                                System.out.println("Terminating consumer.");
+                                break;
+                            }
+
+                            ImagePair imgPair = item.get();
+
+                            System.out.println("Consumer working...");
+                            Thread.sleep(5000);
+
+                            ImageHandler.saveImage(imgPair.coverImg(), outputDirectory, imgPair.imgName());
+
+                            System.out.println("Consumer saved an image - " + imgPair.imgName());
                         }
-
-                        ImagePair imgPair = item.get();
-
-                        System.out.println("Consumer working...");
-                        Thread.sleep(5000);
-
-                        ImageHandler.saveImage(imgPair.coverImg(), outputDirectory, imgPair.imgName());
-
-                        System.out.println("Consumer saved an image - " + imgPair.imgName());
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new RuntimeException("Consumer was interrupted", e);
                     }
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                } finally {
-                    consumerExecutor.shutdown();
-                    producerExecutor.shutdown();
-                }
-            });
+                });
 
-            consumerFutures.add(future);
-        }
+                consumerFutures.add(future);
+            }
 
-        //      Shut down consumer executor
-        consumerExecutor.shutdown();
+            try (ExecutorService producerExecutor = Executors.newFixedThreadPool(producerCount)) {
 
 //      Producer logic
-        sortedCoverImgNames.forEach((imgName) -> {
-            Future<?> future = producerExecutor.submit(() -> {
-                try {
-                    System.out.println("Adding new image pair - " + imgName);
-                    queue.put(Optional.of(
-                            new ImagePair(coverImgMap.get(imgName), secretImgMap.get(imgName), imgName)
-                    ));
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-               } finally {
-                    consumerExecutor.shutdown();
-                    producerExecutor.shutdown();
+                sortedCoverImgNames.forEach((imgName) -> {
+
+                    Future<?> future = producerExecutor.submit(() -> {
+                        try {
+                            System.out.println("Adding new image pair - " + imgName);
+                            queue.put(Optional.of(
+                                    new ImagePair(coverImgMap.get(imgName), secretImgMap.get(imgName), imgName)
+                            ));
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            throw new RuntimeException("Producer was interrupted", e);
+                        }
+                    });
+
+                    producerFutures.add(future);
+                });
+            }
+
+            try {
+                //      Wait for producer completion
+                for (Future<?> future : producerFutures) {
+                    future.get();
                 }
-            });
 
+                //      Add poison pills for consumers
+                for (int i = 0; i < consumerCount; i++) {
+                    queue.put(Optional.empty());
+                }
 
-            producerFutures.add(future);
-        });
+                for (Future<?> future : consumerFutures) {
+                    future.get();
+                }
 
-        //      Shut down producer executor
-        producerExecutor.shutdown();
-
-        try {
-            //      Wait for producer completion
-            for (Future<?> future : producerFutures) {
-                future.get();
+                System.out.println("All processing completed!");
+            } catch (InterruptedException | ExecutionException e) {
+                consumerExecutor.shutdownNow();
+                throw new RuntimeException("A worker task failed", e.getCause());
             }
-
-            //      Add poison pills for consumers
-            for (int i = 0; i < consumerCount; i++) {
-                queue.put(Optional.empty());
-            }
-
-            //      Wait for consumer completion
-            for (Future<?> future : consumerFutures) {
-                future.get();
-            }
-
-            System.out.println("All processing completed!");
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        } catch (ExecutionException e) {
-            throw new RuntimeException("A worker task failed", e.getCause());
         }
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 //        Implementation with manual Thread creation
@@ -195,7 +174,7 @@ public class ImageCodecImpl implements ImageCodec{
 //        }
     }
 
-    /***
+    /**
      * Iterates over all files from @sourceDirectory and picks up image ones - those with extensions png.
      * Extracts from them the embedded images and saves the in the @outputDirectory with the same name as
      * the corresponding image from the @sourceDirectory.
